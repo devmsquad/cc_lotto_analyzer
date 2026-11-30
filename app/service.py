@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import logging
 import io
 import json
 import os
@@ -36,6 +37,9 @@ import numpy as np
 from app import db_source, filters, parsing, settings
 from app.engine import Engine, engine_for, payout_vector
 from app.games import GAMES, Game, get_game
+
+
+log = logging.getLogger("draw_analyzer")
 
 
 class ServiceError(Exception):
@@ -298,15 +302,18 @@ def _run(user, game, budget, payouts, page, page_size, load_lines, source) -> Di
     eng = engine_for(game.name)
     set_progress(user, IDLE, status="starting", message="Reading the tickets...",
                  total_combinations=eng.total_draws, total_batches=max(1, -(-eng.total_draws // 400_000)))
+    log.info("analysis start user=%s game=%s source=%s", user, game.name, source)
     try:
         lines = load_lines()
     except (parsing.FileFormatError, db_source.DBSourceError) as exc:
         set_progress(user, status="error", message=str(exc))
+        log.warning("analysis failed user=%s game=%s: %s", user, game.name, exc)
         raise ServiceError(400, "INVALID_SOURCE", str(exc)) from None
     if not len(lines.numbers0):
         msg = (f"No valid {game.title} lines found. Please check the file / the date."
                if lines.source == "file" else f"No {game.title} lines in the database for this choice.")
         set_progress(user, status="error", message=msg)
+        log.warning("analysis failed user=%s game=%s: %s (invalid rows %s)", user, game.name, msg, lines.invalid_rows)
         raise ServiceError(400, "NO_VALID_COUPONS", msg, [
             {"field": "source", "message": f"row {s['row']}: {s['reason']}"} for s in lines.invalid_samples[:20]])
 
@@ -341,6 +348,8 @@ def _run(user, game, budget, payouts, page, page_size, load_lines, source) -> Di
     previous = run_dir(user)
     _write_json(_dir(user) / "current.json", {"run": run_id})          # the switch
     _prune(_dir(user) / "runs", {run_id, previous.name if previous else ""})
+    log.info("analysis done user=%s game=%s lines=%s invalid=%s draws=%s time=%.2fs", user, game.name,
+             meta["lines"], lines.invalid_rows, eng.total_draws, processing_time)
     set_progress(user, status="completed", percentage=100.0, processed_combinations=eng.total_draws,
                  message=f"Processing completed in {processing_time:.2f} seconds")
 
@@ -434,6 +443,7 @@ def _default_query() -> db_source.Query:
     try:
         return db_source.psycopg_query(settings.LOTTO_DATABASE_URL)
     except Exception as exc:  # noqa: BLE001
+        log.error("cannot connect to the lotto database: %s: %s", type(exc).__name__, exc)
         raise ServiceError(503, "DB_UNAVAILABLE", f"Cannot connect to the lotto database: {type(exc).__name__}") from None
 
 

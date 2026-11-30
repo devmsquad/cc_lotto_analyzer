@@ -20,6 +20,9 @@ def _bool(name: str, default: bool) -> bool:
 
 DATA_DIR = Path(os.getenv("ANALYZER_DATA_DIR", str(BASE_DIR / "data"))).resolve()
 JOBS_DIR = DATA_DIR / "jobs"
+LOG_DIR = Path(os.getenv("ANALYZER_LOG_DIR", str(BASE_DIR / "logs"))).resolve()
+LOG_KEEP_DAYS = int(os.getenv("ANALYZER_LOG_KEEP_DAYS", "30") or 30)
+LOG_LEVEL = os.getenv("ANALYZER_LOG_LEVEL", "INFO").strip().upper() or "INFO"
 JOB_TTL_HOURS = float(os.getenv("ANALYZER_JOB_TTL_HOURS", "24"))
 WORKERS = int(os.getenv("ANALYZER_WORKERS", "0") or 0)              # 0 = CPU count - 1
 MAX_PARALLEL_RUNS = max(1, int(os.getenv("ANALYZER_MAX_PARALLEL_RUNS", "1") or 1))

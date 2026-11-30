@@ -23,10 +23,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import service, settings
+from app import logging_setup, service, settings
 from app.auth import AuthError, current_user, optional_user
 from app.engine import engine_for
 from app.games import GAMES
+
+logging_setup.install()      # logs\out-<date>.log, logs\error-<date>.log; makes the data / logs folders
 
 app = FastAPI(title="Draw Analyzer", version="3.0.0",
               description="Every possible draw of a game scored against the tickets (file or database); filters over all draws.")
@@ -67,7 +69,7 @@ async def _http_error(_: Request, exc: StarletteHTTPException):
 async def _unexpected(_: Request, exc: Exception):  # never send a stack trace to the client
     import logging
 
-    logging.getLogger("draw_analyzer").exception("unhandled error")
+    logging.getLogger("draw_analyzer").error("unhandled error: %s", exc, exc_info=(type(exc), exc, exc.__traceback__))
     return envelope(None, "An unexpected error occurred. Please try again.", "SERVER_ERROR", 500)
 
 
