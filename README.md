@@ -54,6 +54,7 @@ an old run is removed 5 minutes after it was replaced.
 * `draw_date`: every line whose `draw_date` is that day (tables of D-1 and D; a row without `draw_date` counts for its table day — same fallback as cc_lotto).
 * window: lines with `sold_at` in [start, end) — end not included; at most 62 days. Times without zone = Dubai.
 * Games: `ANALYZER_DB_GAMES` (default fun5, lucky3, 4ball, xtreme6). **Power 7 is not in cc_lotto → file only.**
+* Payouts: `GET /api/games/` and every analysis start from the payouts saved in cc_lotto (`game_settings.payout_config_by_game`, the same row cc_lotto reads); a payout sent in the request still wins. Not set / not reachable / not saved → built-in values. Cached `ANALYZER_SAVED_PAYOUTS_CACHE_SECONDS` (60).
 * Winner rows carry `order_id` = ticket_id, `pos_no` = pos_id, merchant / supervisor / phone.
 
 Both answer the same page (2000 rows, lowest payout first) and the same envelope:

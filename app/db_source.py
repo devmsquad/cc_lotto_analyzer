@@ -40,10 +40,13 @@ class DBSourceError(ValueError):
 
 def psycopg_query(dsn: str) -> Query:
     """A query function on a real connection (psycopg 3)."""
+    import re
+
     import psycopg
     from psycopg.rows import dict_row
 
-    conn = psycopg.connect(dsn, autocommit=True, row_factory=dict_row)
+    dsn = re.sub(r"^postgres(?:ql)?\+\w+://", "postgresql://", dsn.strip().strip('"').strip("'"))  # SQLAlchemy URLs too
+    conn = psycopg.connect(dsn, autocommit=True, row_factory=dict_row, connect_timeout=10)  # no endless wait
 
     def run(sql: str, params: Dict[str, Any]) -> List[Dict[str, Any]]:
         with conn.cursor() as cur:
@@ -52,6 +55,31 @@ def psycopg_query(dsn: str) -> Query:
 
     run.close = conn.close  # type: ignore[attr-defined]
     return run
+
+
+def load_saved_payouts(q: Query) -> Optional[Dict[str, Any]]:
+    """Payouts the admin saved in cc_lotto: game_settings.payout_config_by_game of the first row (the row
+    cc_lotto itself reads), e.g. {"fun5": {"straight_5_payout": 40000, "chance_5_payout": 8000, ...}}.
+    None when cc_lotto has no saved settings yet."""
+    cols = q("SELECT column_name FROM information_schema.columns "
+             "WHERE table_schema = ANY (current_schemas(false)) AND table_name = 'game_settings'", {})
+    names = {r["column_name"] for r in cols}
+    if "payout_config_by_game" not in names:
+        return None
+    updated = '"updated_at"' if "updated_at" in names else "NULL"
+    rows = q(f'SELECT "payout_config_by_game"::text AS cfg, {updated} AS updated_at FROM "game_settings" '
+             'ORDER BY "id" ASC LIMIT 1', {})
+    if not rows:
+        return None
+    import json
+
+    try:
+        cfg = json.loads(rows[0]["cfg"] or "{}")
+    except ValueError:
+        cfg = {}
+    by_game = {str(k).strip().lower(): v for k, v in (cfg if isinstance(cfg, dict) else {}).items() if isinstance(v, dict)}
+    updated_at = rows[0].get("updated_at")
+    return {"payouts": by_game, "updated_at": updated_at.isoformat() if hasattr(updated_at, "isoformat") else updated_at}
 
 
 def table_for(day: date) -> str:

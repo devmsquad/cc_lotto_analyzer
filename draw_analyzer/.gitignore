@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.env
+data/
+rsa-keys/*private*
+venv/
+.pytest_cache/
+.ruff_cache/
+*.tmp.npy

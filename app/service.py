@@ -178,13 +178,76 @@ def read_progress(user: Optional[str]) -> Optional[Dict[str, Any]]:
 
 # --------------------------------------------------------------------------- games / payouts
 
-def games_info() -> List[Dict[str, Any]]:
-    return [{"game": g.name, "title": g.title, "family": g.family, "numbers_per_line": g.size,
-             "numbers": "digits 0-9" if g.family == "digit" else f"1..{g.pool_max}, all different",
-             "total_draws": engine_for(g.name).total_draws, "tiers": list(g.tiers),
-             "tier_labels": {t: g.tier_label(t) for t in g.tiers}, "default_payouts": g.default_payouts,
-             "payout_fields": list(dict.fromkeys([f"payout_{t}" for t in g.tiers] + sorted(g.legacy_payout_fields))),
-             "products": list(g.products)} for g in GAMES.values()]
+# --------------------------------------------------------------------------- payouts saved in cc_lotto
+# 1 Dec 2026: the payouts come from the cc_lotto database (what the admin saved in game_settings); a payout
+# the admin never saved, and every payout when the database is not set or cannot be read, is the code default.
+
+_saved_lock = threading.Lock()
+_saved_cache: Dict[str, Any] = {"at": 0.0, "value": None}
+
+
+def saved_payouts(query_factory: Optional["QueryFactory"] = None, use_cache: bool = True) -> Dict[str, Any]:
+    """{"loaded": bool, "payouts": {game: {cc_lotto field: value}}, "updated_at", "error"}"""
+    if not settings.LOTTO_DATABASE_URL and query_factory is None:
+        return {"loaded": False, "payouts": {}, "updated_at": None, "error": "LOTTO_DATABASE_URL is not set"}
+    now = time.monotonic()
+    with _saved_lock:
+        cached = _saved_cache["value"]
+        if use_cache and cached is not None and now - _saved_cache["at"] < settings.SAVED_PAYOUTS_CACHE_SECONDS:
+            return cached
+    try:
+        q = (query_factory or _default_query)()
+        try:
+            found = db_source.load_saved_payouts(q)
+        finally:
+            getattr(q, "close", lambda: None)()
+        value = {"loaded": True, "payouts": (found or {}).get("payouts", {}),
+                 "updated_at": (found or {}).get("updated_at"), "error": None if found else "no payouts saved in cc_lotto yet"}
+    except Exception as exc:  # noqa: BLE001 - the analyzer still works with the code defaults
+        detail = exc.message if isinstance(exc, ServiceError) else f"{type(exc).__name__}: {_hide_password(str(exc))}"
+        log.warning("saved payouts not read from the lotto database: %s", detail)
+        value = {"loaded": False, "payouts": {}, "updated_at": None, "error": detail}
+        if cached is not None and cached.get("loaded"):
+            value = dict(cached, error=f"last read kept; now: {detail}")      # keep the last good values
+    with _saved_lock:
+        _saved_cache.update(at=now, value=value)
+    return value
+
+
+def base_payouts(game: Game, saved: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, float], Dict[str, str]]:
+    """(payout per tier, where each came from: "database" | "default")."""
+    payouts = {t: float(game.default_payouts.get(t, 0.0)) for t in game.tiers}
+    source = {t: "default" for t in game.tiers}
+    stored = ((saved or {}).get("payouts") or {}).get(game.name) or {}
+    # same field names and order as cc_lotto applies them (see read_payouts)
+    for field_name, tier in sorted(game.legacy_payout_fields.items()):
+        if field_name in stored and tier in payouts:
+            try:
+                value = float(stored[field_name])
+            except (TypeError, ValueError):
+                continue
+            if value >= 0 and value == value:
+                payouts[tier], source[tier] = value, "database"
+    return payouts, source
+
+
+def games_info(saved: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    saved = saved if saved is not None else saved_payouts()
+    out = []
+    for g in GAMES.values():
+        payouts, source = base_payouts(g, saved)
+        out.append({
+            "game": g.name, "title": g.title, "family": g.family, "numbers_per_line": g.size,
+            "numbers": "digits 0-9" if g.family == "digit" else f"1..{g.pool_max}, all different",
+            "total_draws": engine_for(g.name).total_draws, "tiers": list(g.tiers),
+            "tier_labels": {t: g.tier_label(t) for t in g.tiers},
+            "default_payouts": payouts,                       # what an analysis uses when no payout is sent
+            "payout_source": "database" if "database" in source.values() else "default",
+            "payout_sources": source,
+            "code_default_payouts": g.default_payouts,
+            "payout_fields": list(dict.fromkeys([f"payout_{t}" for t in g.tiers] + sorted(g.legacy_payout_fields))),
+            "products": list(g.products)})
+    return out
 
 
 def _number(value: Any, name: str, default: float, errors: List[Dict[str, str]], positive: bool = False) -> float:
@@ -205,8 +268,9 @@ def _number(value: Any, name: str, default: float, errors: List[Dict[str, str]],
     return v
 
 
-def read_payouts(game: Game, form: Dict[str, Any], errors: List[Dict[str, str]]) -> Dict[str, float]:
-    payouts = {t: float(game.default_payouts.get(t, 0.0)) for t in game.tiers}
+def read_payouts(game: Game, form: Dict[str, Any], errors: List[Dict[str, str]],
+                 base: Optional[Dict[str, float]] = None) -> Dict[str, float]:
+    payouts = dict(base) if base is not None else {t: float(game.default_payouts.get(t, 0.0)) for t in game.tiers}
     # old names; sorted so the cc_lotto alias (straight_payout, match_m_payout) wins over straight_5_payout /
     # chance_s_payout, exactly as cc_lotto applies them
     for field_name, tier in sorted(game.legacy_payout_fields.items()):
@@ -221,7 +285,7 @@ def read_payouts(game: Game, form: Dict[str, Any], errors: List[Dict[str, str]])
 
 def _common_form(game: Game, form: Dict[str, Any], errors) -> Tuple[float, Dict[str, float], int]:
     budget = _number(form.get("budget"), "budget", settings.DEFAULT_BUDGET, errors, positive=True)
-    payouts = read_payouts(game, form, errors)
+    payouts = read_payouts(game, form, errors, base_payouts(game, saved_payouts())[0])
     page = 1
     if form.get("page") not in (None, ""):
         try:
@@ -437,13 +501,21 @@ def _datetime(value: Any, name: str, errors) -> Optional[datetime]:
 QueryFactory = Callable[[], db_source.Query]
 
 
+def _hide_password(text: str) -> str:
+    """postgresql://user:SECRET@host -> postgresql://user:***@host ; password=SECRET -> password=***"""
+    import re
+
+    text = re.sub(r"(://[^:/@\s]+:)[^@\s]*@", r"\1***@", text)
+    return re.sub(r"(password\s*=\s*)('[^']*'|\S+)", r"\1***", text, flags=re.I)
+
+
 def _default_query() -> db_source.Query:
     if not settings.LOTTO_DATABASE_URL:
         raise ServiceError(503, "DB_NOT_CONFIGURED", "LOTTO_DATABASE_URL is not set on the analyzer server.")
     try:
         return db_source.psycopg_query(settings.LOTTO_DATABASE_URL)
     except Exception as exc:  # noqa: BLE001
-        log.error("cannot connect to the lotto database: %s: %s", type(exc).__name__, exc)
+        log.error("cannot connect to the lotto database: %s: %s", type(exc).__name__, _hide_password(str(exc)))
         raise ServiceError(503, "DB_UNAVAILABLE", f"Cannot connect to the lotto database: {type(exc).__name__}") from None
 
 

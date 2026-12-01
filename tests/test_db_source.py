@@ -224,3 +224,17 @@ def test_not_configured(monkeypatch):
     with pytest.raises(service.ServiceError) as exc:
         service.analyze_db("u1", {"game": "fun5", "draw_date": "2026-11-30"})
     assert exc.value.status == 503 and exc.value.code == "DB_NOT_CONFIGURED"
+
+
+def test_db_error_never_logs_the_password(monkeypatch, caplog):
+    monkeypatch.setattr(settings, "LOTTO_DATABASE_URL", "postgresql+asyncpg://mystery_user:S3cr3tPw@127.0.0.1:5432/x_db")
+
+    def boom(dsn):
+        raise RuntimeError(f'missing "=" after "{dsn}" in connection info string')
+    monkeypatch.setattr(db_source, "psycopg_query", boom)
+    with pytest.raises(service.ServiceError) as exc:
+        service.analyze_db("u1", {"game": "fun5", "draw_date": "2026-11-30"})
+    assert exc.value.code == "DB_UNAVAILABLE" and "S3cr3tPw" not in exc.value.message
+    assert "S3cr3tPw" not in caplog.text and "mystery_user:***@" in caplog.text
+    assert service._hide_password("host=h password='a b' user=u") == "host=h password=*** user=u"
+    assert service._hide_password("password=xyz dbname=d") == "password=*** dbname=d"

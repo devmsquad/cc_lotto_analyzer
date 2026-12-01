@@ -94,8 +94,11 @@ def _paged(request: Request, result: Dict[str, Any]) -> Dict[str, Any]:
 
 @app.get("/api/games/")
 async def games(user: str = Depends(current_user)):
-    return envelope({"games": service.games_info(), "database_games": settings.DB_GAMES,
-                     "database_configured": bool(settings.LOTTO_DATABASE_URL)}, "Games", "GAMES")
+    saved = await run_in_threadpool(service.saved_payouts)
+    return envelope({"games": service.games_info(saved), "database_games": settings.DB_GAMES,
+                     "database_configured": bool(settings.LOTTO_DATABASE_URL),
+                     "saved_payouts": {"loaded": saved["loaded"], "updated_at": saved["updated_at"],
+                                       "error": saved["error"]}}, "Games", "GAMES")
 
 
 @app.post("/api/upload/")

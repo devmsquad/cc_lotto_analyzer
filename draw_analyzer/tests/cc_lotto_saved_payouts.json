@@ -1,0 +1,72 @@
+{
+ "public": {
+  "4ball": {
+   "chance_1_payout": 10.0,
+   "chance_2_payout": 80.0,
+   "chance_3_payout": 1150.0,
+   "chance_4_payout": 7000.0,
+   "rumble_4_payout": 750.0,
+   "straight_4_payout": 31000.0
+  },
+  "fun5": {
+   "chance_1_payout": 12.0,
+   "chance_2_payout": 85.0,
+   "chance_3_payout": 1250.0,
+   "chance_4_payout": 5000.0,
+   "chance_5_payout": 9000.0,
+   "rumble_5_payout": 1100.0,
+   "straight_5_payout": 45000.0
+  },
+  "lucky3": {
+   "chance_1_payout": 11.0,
+   "chance_2_payout": 100.0,
+   "chance_3_payout": 1300.0,
+   "rumble_3_payout": 500.0,
+   "straight_3_payout": 3000.0
+  },
+  "xtreme6": {
+   "match_3_payout": 15.0,
+   "match_4_payout": 80.0,
+   "match_5_payout": 3000.0,
+   "match_6_payout": 50000.0
+  }
+ },
+ "stored": {
+  "4ball": {
+   "chance_1_payout": 0.0,
+   "chance_2_payout": 10.0,
+   "chance_3_payout": 80.0,
+   "chance_4_payout": 1150.0,
+   "chance_5_payout": 7000.0,
+   "rumble_5_payout": 750.0,
+   "straight_5_payout": 31000.0
+  },
+  "fun5": {
+   "chance_1_payout": 12.0,
+   "chance_2_payout": 85.0,
+   "chance_3_payout": 1250.0,
+   "chance_4_payout": 5000.0,
+   "chance_5_payout": 9000.0,
+   "rumble_5_payout": 1100.0,
+   "straight_5_payout": 45000.0
+  },
+  "lucky3": {
+   "chance_1_payout": 0.0,
+   "chance_2_payout": 0.0,
+   "chance_3_payout": 11.0,
+   "chance_4_payout": 100.0,
+   "chance_5_payout": 1300.0,
+   "rumble_5_payout": 500.0,
+   "straight_5_payout": 3000.0
+  },
+  "xtreme6": {
+   "chance_1_payout": 0.0,
+   "chance_2_payout": 15.0,
+   "chance_3_payout": 80.0,
+   "chance_4_payout": 3000.0,
+   "chance_5_payout": 50000.0,
+   "rumble_5_payout": 0.0,
+   "straight_5_payout": 0.0
+  }
+ }
+}

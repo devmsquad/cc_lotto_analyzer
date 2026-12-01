@@ -83,8 +83,12 @@ Response `200` (two of the five games shown):
         "tiers": ["straight", "rumble", "chance_5", "chance_4", "chance_3", "chance_2", "chance_1"],
         "tier_labels": {"straight": "5 Match", "rumble": "5 Match Rumble", "chance_5": "5 Match", "chance_4": "4 Match",
                         "chance_3": "3 Match", "chance_2": "2 Match", "chance_1": "1 Match"},
-        "default_payouts": {"straight": 40000, "rumble": 1000, "chance_5": 8000, "chance_4": 5000,
-                            "chance_3": 1250, "chance_2": 85, "chance_1": 10},
+        "default_payouts": {"straight": 45000, "rumble": 1100, "chance_5": 9000, "chance_4": 5000,
+                            "chance_3": 1250, "chance_2": 85, "chance_1": 12},
+        "payout_source": "database",
+        "payout_sources": {"straight": "database", "rumble": "database", "chance_5": "database", "…": "…"},
+        "code_default_payouts": {"straight": 40000, "rumble": 1000, "chance_5": 8000, "chance_4": 5000,
+                                 "chance_3": 1250, "chance_2": 85, "chance_1": 10},
         "payout_fields": ["payout_straight", "payout_rumble", "payout_chance_5", "…", "straight_5_payout", "…"],
         "products": ["FUN 5", "FUN5", "MATCH5 9", "MATCH 5 9"]
       },
@@ -93,16 +97,27 @@ Response `200` (two of the five games shown):
         "total_draws": 177100,
         "tiers": ["6", "5", "4", "3"],
         "tier_labels": {"6": "6 Match Prize", "5": "5 Match Prize", "4": "4 Match Prize", "3": "3 Match Prize"},
-        "default_payouts": {"6": 35000, "5": 2500, "4": 80, "3": 10},
+        "default_payouts": {"6": 50000, "5": 3000, "4": 80, "3": 15},
+        "payout_source": "database",
+        "payout_sources": {"6": "database", "5": "database", "4": "database", "3": "database"},
+        "code_default_payouts": {"6": 35000, "5": 2500, "4": 80, "3": 10},
         "payout_fields": ["payout_6", "payout_5", "payout_4", "payout_3", "…"],
         "products": ["XTREME 6", "XTREME6", "EXTREME 6", "EXTREME6"]
       }
     ],
     "database_games": ["fun5", "lucky3", "4ball", "xtreme6"],
-    "database_configured": true
+    "database_configured": true,
+    "saved_payouts": {"loaded": true, "updated_at": "2026-12-01T09:00:00+00:00", "error": null}
   }
 }
 ```
+
+- **`default_payouts` = the payouts saved in cc_lotto** (admin payout settings, `game_settings`), per game.
+  Show these in the payout fields. An analysis that does not send a payout uses this value; a payout the
+  form sends still wins. Re-read from cc_lotto at most every 60 s.
+- `payout_source`: `database` (at least one payout from cc_lotto) or `default` (none saved, Power 7, or the
+  database not set / not reachable). `payout_sources`: the same per tier. `code_default_payouts`: built-in values.
+- `saved_payouts.loaded: false` + `error`: cc_lotto could not be read; the built-in values are shown.
 
 - `family`: `digit` (fun5, lucky3, 4ball) or `pool` (xtreme6, power7) — the [row shape](#row-shape) differs.
 - `database_games`: games that `POST /api/analyze-db/` accepts (**Power 7 is not in the lotto database → file only**).
