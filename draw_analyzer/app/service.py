@@ -639,7 +639,35 @@ def _winning_lines(user: str, combo: str, tiers: Optional[List[str]]):
         for t in wanted:
             if res[i, game.tiers.index(t)]:
                 hits.append((int(i), t))
+    _fill_db_details(game, [details[i] for i in {i for i, _ in hits}])
     return meta, game, draw, details, hits
+
+
+def _fill_db_details(game: Game, rows: List[Dict[str, Any]]) -> None:
+    """Database runs keep only table + id per line; read ticket / POS / store of the winning lines now."""
+    need: Dict[str, List[Dict[str, Any]]] = {}
+    for d in rows:
+        if "_id" in d and "order_id" not in d:
+            need.setdefault(d["_table"], []).append(d)
+    if not need:
+        return
+    q = _default_query()
+    try:
+        for table, items in need.items():
+            found = db_source.load_details(q, game, table, [d["_id"] for d in items])
+            for d in items:
+                row = found.get(int(d["_id"]))
+                full = db_source.detail_of(game, row or {}, d.get("numbers", ""))
+                if row is None:
+                    full["order_id"] = f"(line {d['_id']} no longer in {table})"
+                d.update(full)
+    except ServiceError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        log.error("winner details not read from the lotto database: %s: %s", type(exc).__name__, _hide_password(str(exc)))
+        raise ServiceError(503, "DB_UNAVAILABLE", f"Cannot read ticket details from the lotto database: {type(exc).__name__}") from None
+    finally:
+        getattr(q, "close", lambda: None)()
 
 
 def _matching(game: Game, draw: List[int], line_numbers: str, tier: str) -> str:

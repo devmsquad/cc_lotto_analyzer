@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, Dict, Optional
 
 from fastapi import Depends, FastAPI, Request
@@ -101,6 +103,44 @@ async def games(user: str = Depends(current_user)):
                                        "error": saved["error"]}}, "Games", "GAMES")
 
 
+# --------------------------------------------------------------------------- long analyses (1 Dec 2026)
+# An analysis runs in this pool. The request waits SYNC_WAIT_SECONDS: done by then -> the full result as before;
+# still running -> 202 PROCESSING_STARTED at once and the analysis goes on. The client follows
+# /api/progress/?token=... (SSE) or GET /api/analysis-status/, then reads the result with GET /api/filter/?page=1.
+_ANALYSES = ThreadPoolExecutor(max_workers=max(4, settings.MAX_PARALLEL_RUNS * 4), thread_name_prefix="analysis")
+_log = logging.getLogger("draw_analyzer")
+
+
+def _log_background_end(user: str, fut: Future) -> None:
+    exc = fut.exception()
+    if exc is not None and not isinstance(exc, service.ServiceError):
+        _log.error("background analysis failed user=%s", user, exc_info=(type(exc), exc, exc.__traceback__))
+
+
+async def _run_analysis(request: Request, user: str, done_message: str, fn, *args):
+    fut = _ANALYSES.submit(fn, *args)
+    try:
+        result = await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(fut)), timeout=settings.SYNC_WAIT_SECONDS)
+    except asyncio.TimeoutError:
+        fut.add_done_callback(lambda f: _log_background_end(user, f))
+        return envelope({"progress": service.read_progress(user) or dict(service.IDLE),
+                         "progress_url": "/api/progress/?token=<token>", "status_url": "/api/analysis-status/",
+                         "result_url": "/api/filter/?page=1"},
+                        "Analysis is running. Follow /api/progress/ (or /api/analysis-status/) and read the result "
+                        "with GET /api/filter/?page=1 when status is completed.", "PROCESSING_STARTED", 202)
+    return envelope(_paged(request, result), done_message, "PROCESSING_COMPLETE")
+
+
+@app.get("/api/analysis-status/")
+async def analysis_status(user: str = Depends(current_user)):
+    """Progress of this user's latest analysis as plain JSON (no SSE). result_ready = GET /api/filter/ has it."""
+    current = service.read_progress(user) or dict(service.IDLE)
+    status = current.get("status")
+    return envelope({"progress": current, "result_ready": status == "completed", "failed": status == "error",
+                     "error": current.get("message") if status == "error" else None},
+                    "Analysis status", "ANALYSIS_STATUS")
+
+
 @app.post("/api/upload/")
 async def upload(request: Request, user: str = Depends(current_user)):
     """multipart: customer_file + optional game, budget, page, payout_<tier> (or the old payout names)."""
@@ -114,10 +154,9 @@ async def upload(request: Request, user: str = Depends(current_user)):
                         [{"field": "customer_file", "message": "No file was submitted."}])
     data = await upload_file.read()
     fields = {k: v for k, v in form.items() if isinstance(v, str)}
-    result = await run_in_threadpool(service.upload, user, upload_file.filename or "", data, fields)
-    return envelope(_paged(request, result),
-                    "File uploaded and processing completed successfully - all combinations available for filtering",
-                    "PROCESSING_COMPLETE")
+    return await _run_analysis(
+        request, user, "File uploaded and processing completed successfully - all combinations available for filtering",
+        service.upload, user, upload_file.filename or "", data, fields)
 
 
 @app.post("/api/analyze-db/")
@@ -128,9 +167,8 @@ async def analyze_db(request: Request, user: str = Depends(current_user)):
         body = json.loads((await request.body()).decode("utf-8") or "{}")
     except (UnicodeDecodeError, ValueError):
         return envelope(None, "Invalid JSON in request body", "INVALID_JSON", 400)
-    result = await run_in_threadpool(service.analyze_db, user, body)
-    return envelope(_paged(request, result), "Database tickets analysed - all combinations available for filtering",
-                    "PROCESSING_COMPLETE")
+    return await _run_analysis(request, user, "Database tickets analysed - all combinations available for filtering",
+                               service.analyze_db, user, body)
 
 
 @app.get("/api/progress/{sleep_time}/")

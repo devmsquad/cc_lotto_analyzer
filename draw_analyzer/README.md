@@ -54,6 +54,7 @@ an old run is removed 5 minutes after it was replaced.
 * `draw_date`: every line whose `draw_date` is that day (tables of D-1 and D; a row without `draw_date` counts for its table day — same fallback as cc_lotto).
 * window: lines with `sold_at` in [start, end) — end not included; at most 62 days. Times without zone = Dubai.
 * Games: `ANALYZER_DB_GAMES` (default fun5, lucky3, 4ball, xtreme6). **Power 7 is not in cc_lotto → file only.**
+* Small transfer (1 Dec 2026): a database analysis reads only id-step + numbers + entry flags, packed into one value per table (~14 bytes a line instead of ~200: 54,000 lines = 0.76 MB instead of 9.7 MB). Ticket / POS / store of the lines are read when someone opens the winners of a draw or downloads them.
 * Payouts: `GET /api/games/` and every analysis start from the payouts saved in cc_lotto (`game_settings.payout_config_by_game`, the same row cc_lotto reads); a payout sent in the request still wins. Read fresh on every request (a change is used at once). Not set / not reachable / not saved → built-in values (or the last good read).
 * Winner rows carry `order_id` = ticket_id, `pos_no` = pos_id, merchant / supervisor / phone.
 

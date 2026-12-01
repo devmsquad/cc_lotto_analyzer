@@ -13,6 +13,11 @@ Two ways to choose the lines:
     start / end      every line sold in [start, end) (sold_at; end not included, as cc_lotto).
 Cancelled lines are left out, as in cc_lotto's own analyzer.
 
+1 Dec 2026 - small transfer: the analysis needs only the numbers and the entry types, so a table with an "id"
+column is read with ONE value per table: string_agg of "id-step<US>number<US>flags" (about 14 bytes a line
+instead of ~200; 54,000 lines took 236 s over the slow link to the DB server). Ticket / POS / store details
+are read later, only for the lines of a draw someone opens (load_details). Tables without "id": old full read.
+
 Settings: LOTTO_DATABASE_URL=postgresql://user:pass@host:5432/cherrydb  (a read-only user is enough).
 """
 
@@ -110,6 +115,59 @@ def _select(cols: Dict[str, str], table: str, where: str) -> str:
     return f'SELECT {", ".join(fields)} FROM "{table}" WHERE {cond} ORDER BY {order}'
 
 
+US, RS = "\x1f", "\x1e"          # unit / record separators inside the packed value
+DETAIL_COLUMNS = ("ticket_id", "pos_id", "entry_type", "line_straight_amount", "line_rumble_amount",
+                  "line_chance_amount", "merchant_name", "supervisor", "phone_number", "sold_at", "draw_date")
+
+
+def _flag_sql(cols: Dict[str, str], game: Game) -> str:
+    """Same rule as the Python reader: the line's 1/0 amounts, else its entry_type."""
+    if game.family != "digit":
+        return str(CHANCE)
+    amt = lambda c: f'COALESCE("{c}", 0)' if c in cols else "0"  # noqa: E731
+    amounts = (f"(CASE WHEN {amt('line_straight_amount')} > 0 THEN {STRAIGHT} ELSE 0 END"
+               f" | CASE WHEN {amt('line_rumble_amount')} > 0 THEN {RUMBLE} ELSE 0 END"
+               f" | CASE WHEN {amt('line_chance_amount')} > 0 THEN {CHANCE} ELSE 0 END)")
+    et = 'LOWER(TRIM(COALESCE("entry_type"::text, \'\')))' if "entry_type" in cols else "''"
+    by_type = (f"CASE {et} WHEN 'straight' THEN {STRAIGHT} WHEN 'str' THEN {STRAIGHT} "
+               f"WHEN 'rumble' THEN {RUMBLE} WHEN 'chance' THEN {CHANCE} ELSE 0 END")
+    return f"COALESCE(NULLIF({amounts}, 0), {by_type})"
+
+
+def _packed_select(cols: Dict[str, str], table: str, where: str, game: Game) -> str:
+    inner = _select(cols, table, where)
+    cond = inner.split(" WHERE ", 1)[1].rsplit(" ORDER BY ", 1)[0]
+    num = 'REPLACE(REPLACE(COALESCE("number"::text, \'\'), chr(30), \' \'), chr(31), \' \')'
+    return (f'SELECT count(*) AS n, string_agg(d::text || chr(31) || num || chr(31) || f::text, chr(30) ORDER BY id) AS packed '
+            f'FROM (SELECT "id" AS id, "id" - LAG("id", 1, 0::bigint) OVER (ORDER BY "id") AS d, {num} AS num, '
+            f'{_flag_sql(cols, game)} AS f FROM "{table}" WHERE {cond}) s')
+
+
+def detail_of(game: Game, row: Dict[str, Any], numbers: str) -> Dict[str, Any]:
+    return {
+        "sl_no": None, "pos_no": plain(row.get("pos_id")), "order_id": plain(row.get("ticket_id")),
+        "product_name": game.title, "store_name": plain(row.get("merchant_name")),
+        "seller_name": plain(row.get("supervisor")), "seller_mobile": plain(row.get("phone_number")),
+        "straight_amount": float(row.get("line_straight_amount") or 0),
+        "rumble_amount": float(row.get("line_rumble_amount") or 0),
+        "chance_amount": float(row.get("line_chance_amount") or 0),
+        "numbers": numbers, "entry_type": plain(row.get("entry_type")), "sold_at": plain(row.get("sold_at")),
+        "draw_date": plain(row.get("draw_date")),
+    }
+
+
+def load_details(q: Query, game: Game, table: str, ids: Sequence[int]) -> Dict[int, Dict[str, Any]]:
+    """id -> the detail fields of those lines (for the winners of one draw)."""
+    cols = _columns(q, table)
+    fields = ", ".join(f'"{c}"' if c in cols else f'NULL AS "{c}"' for c in DETAIL_COLUMNS)
+    out: Dict[int, Dict[str, Any]] = {}
+    ids = list(ids)
+    for i in range(0, len(ids), 5000):
+        for row in q(f'SELECT "id", {fields} FROM "{table}" WHERE "id" = ANY(%(ids)s)', {"ids": ids[i:i + 5000]}):
+            out[int(row["id"])] = row
+    return out
+
+
 def load_lines(game: Game, q: Query, *, draw_date: Optional[date] = None,
                start: Optional[datetime] = None, end: Optional[datetime] = None) -> Lines:
     if (draw_date is None) == (start is None or end is None):
@@ -144,6 +202,33 @@ def load_lines(game: Game, q: Query, *, draw_date: Optional[date] = None,
             raise DBSourceError(f"Table {table} has no column {', '.join(missing)}; use the other way to choose lines.")
         tables_read.append(table)
         sql_where = where if "draw_date" in cols or draw_date is None else where.replace('"draw_date"', "NULL::date")
+        if "id" in cols:                       # small transfer; details later (load_details)
+            got = q(_packed_select(cols, table, sql_where, game), {"game": game.name, "table_day": day, **params})
+            packed = (got[0].get("packed") if got else None) or ""
+            line_id = 0
+            for item in packed.split(RS) if packed else []:
+                step_text, number, flag_text = item.split(US)
+                line_id += int(step_text)
+                lines.rows_read += 1
+                lines.game_rows += 1
+                nums, reason = parse_coupon(game, number)
+                ref = f"{table}#id={line_id}"
+                if nums is None:
+                    lines.invalid(ref, None, number, reason)
+                    continue
+                f = int(flag_text or 0)
+                if game.family == "digit":
+                    if not f:
+                        lines.invalid(ref, None, number, "no straight / rumble / chance entry")
+                        continue
+                    numbers.append(nums)
+                else:
+                    f = CHANCE
+                    numbers.append(sorted(n - 1 for n in nums))
+                flags.append(f)
+                lines.details.append({"product_name": game.title, "numbers": ",".join(str(n) for n in nums),
+                                      "_table": table, "_id": line_id})
+            continue
         for row in q(_select(cols, table, sql_where), {"game": game.name, "table_day": day, **params}):
             lines.rows_read += 1
             lines.game_rows += 1
@@ -167,17 +252,7 @@ def load_lines(game: Game, q: Query, *, draw_date: Optional[date] = None,
                 f = CHANCE
                 numbers.append(sorted(n - 1 for n in nums))
             flags.append(f)
-            lines.details.append({
-                "sl_no": None, "pos_no": plain(row.get("pos_id")), "order_id": plain(row.get("ticket_id")),
-                "product_name": game.title, "store_name": plain(row.get("merchant_name")),
-                "seller_name": plain(row.get("supervisor")), "seller_mobile": plain(row.get("phone_number")),
-                "straight_amount": float(row.get("line_straight_amount") or 0),
-                "rumble_amount": float(row.get("line_rumble_amount") or 0),
-                "chance_amount": float(row.get("line_chance_amount") or 0),
-                "numbers": ",".join(str(n) for n in nums),
-                "entry_type": plain(row.get("entry_type")), "sold_at": plain(row.get("sold_at")),
-                "draw_date": plain(row.get("draw_date")),
-            })
+            lines.details.append(detail_of(game, row, ",".join(str(n) for n in nums)))
     if numbers:
         lines.numbers0 = np.array(numbers, dtype=np.uint8)
         lines.flags = np.array(flags, dtype=np.uint8)
