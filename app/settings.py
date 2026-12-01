@@ -25,6 +25,9 @@ LOG_KEEP_DAYS = int(os.getenv("ANALYZER_LOG_KEEP_DAYS", "30") or 30)
 LOG_LEVEL = os.getenv("ANALYZER_LOG_LEVEL", "INFO").strip().upper() or "INFO"
 JOB_TTL_HOURS = float(os.getenv("ANALYZER_JOB_TTL_HOURS", "24"))
 WORKERS = int(os.getenv("ANALYZER_WORKERS", "0") or 0)              # 0 = CPU count - 1
+# 1 Dec 2026: upload / analyze-db wait this long for the result; a longer analysis goes on in the background and
+# the request answers 202 PROCESSING_STARTED (Cloudflare closes a request after 100 s with error 524).
+SYNC_WAIT_SECONDS = max(1.0, float(os.getenv("ANALYZER_SYNC_WAIT_SECONDS", "25") or 25))
 MAX_PARALLEL_RUNS = max(1, int(os.getenv("ANALYZER_MAX_PARALLEL_RUNS", "1") or 1))
 MAX_UPLOAD_MB = float(os.getenv("ANALYZER_MAX_UPLOAD_MB", "200"))
 PAGE_SIZE = 2000
@@ -38,8 +41,6 @@ DEFAULT_GAME = os.getenv("ANALYZER_DEFAULT_GAME", "").strip()
 
 # cc_lotto database (read only) for POST /api/analyze-db/
 LOTTO_DATABASE_URL = os.getenv("LOTTO_DATABASE_URL", "").strip()
-# /api/games/ and every analysis start from the payouts saved in cc_lotto (game_settings); re-read after this many seconds
-SAVED_PAYOUTS_CACHE_SECONDS = float(os.getenv("ANALYZER_SAVED_PAYOUTS_CACHE_SECONDS", "60"))
 DB_GAMES = [g.strip() for g in os.getenv("ANALYZER_DB_GAMES", "fun5,lucky3,4ball,xtreme6").split(",") if g.strip()]
 
 # JWT (RS256), same tokens as the old Django service: public key of the issuer

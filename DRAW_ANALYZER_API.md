@@ -60,6 +60,11 @@ On an error: `success: false`, `data: null`, `code` = what went wrong ([table](#
 2. Start an analysis: **file** `POST /api/upload/` **or** **database** `POST /api/analyze-db/`.
    Optional: open `GET /api/progress/?token=…` (SSE) at the same time for a progress bar (Power 7 takes ~40 s with 1 lakh lines).
 3. The answer already holds page 1 (lowest payout first) and `data.next`.
+   **If the analysis takes longer than ~25 s** (big day, busy server) the answer is **`202 PROCESSING_STARTED`**
+   right away (no results yet) and the analysis goes on. Then follow the progress (SSE `/api/progress/?token=…`
+   or poll `GET /api/analysis-status/` every 2-3 s) and when `status` is `completed` load the result with
+   **`GET /api/filter/?page=1`**. On `error` show `progress.message`. (Cloudflare closes any request after
+   100 s with error 524, so never wait on the POST for long.)
 4. `POST /api/filter/` with the filter form → page 1 of the filtered draws.
 5. `GET /api/filter/?page=N` → other pages of the **current** filter (or of all draws when no filter was sent).
 6. Click a draw → `GET /api/winners/{combo}/{tier}/`, or download `GET /api/download-all/{combo}/`.
@@ -114,7 +119,7 @@ Response `200` (two of the five games shown):
 
 - **`default_payouts` = the payouts saved in cc_lotto** (admin payout settings, `game_settings`), per game.
   Show these in the payout fields. An analysis that does not send a payout uses this value; a payout the
-  form sends still wins. Re-read from cc_lotto at most every 60 s.
+  form sends still wins. Read from cc_lotto on every request, so a saved change shows at once.
 - `payout_source`: `database` (at least one payout from cc_lotto) or `default` (none saved, Power 7, or the
   database not set / not reachable). `payout_sources`: the same per tier. `code_default_payouts`: built-in values.
 - `saved_payouts.loaded: false` + `error`: cc_lotto could not be read; the built-in values are shown.
@@ -258,6 +263,34 @@ Errors: `VALIDATION_ERROR` (`game` not in the database e.g. power7, no / bad dat
   "errors": [{"field": "game", "message": "POWER 7 is not in the lotto database; upload a file. Database games: fun5, lucky3, 4ball, xtreme6"}]
 }
 ```
+
+### 202 – still running (upload and analyze-db)
+
+```json
+{"success": true, "message": "Analysis is running. Follow /api/progress/ (or /api/analysis-status/) and read the result with GET /api/filter/?page=1 when status is completed.",
+ "code": "PROCESSING_STARTED", "status": 202,
+ "data": {"progress": {"status": "processing", "percentage": 35.0, "message": "Processed …"},
+          "progress_url": "/api/progress/?token=<token>", "status_url": "/api/analysis-status/", "result_url": "/api/filter/?page=1"},
+ "errors": []}
+```
+
+```js
+const r = await fetch(`${BASE}/api/analyze-db/`, {method: "POST", headers, body});
+let res = await r.json();
+if (res.code === "PROCESSING_STARTED") {
+  for (;;) {
+    await new Promise(ok => setTimeout(ok, 2500));
+    const st = (await (await fetch(`${BASE}/api/analysis-status/`, {headers})).json()).data;
+    setProgress(st.progress.percentage);
+    if (st.failed) throw new Error(st.error);
+    if (st.result_ready) { res = await (await fetch(`${BASE}/api/filter/?page=1`, {headers})).json(); break; }
+  }
+}
+// res.data = page 1 as usual
+```
+
+`GET /api/analysis-status/` (token) →
+`{"data": {"progress": {…same as SSE…}, "result_ready": true|false, "failed": true|false, "error": null|"…"}, "code": "ANALYSIS_STATUS"}`
 
 ---
 
@@ -469,6 +502,7 @@ digits any order · chance_m = the last m digits equal (only the longest counts)
 
 | HTTP | `code` | When |
 |---|---|---|
+| 202 | `PROCESSING_STARTED` | upload / analyze-db still running after ~25 s — follow progress, then `GET /api/filter/?page=1` |
 | 400 | `VALIDATION_ERROR` | a field is wrong — see `errors[].field` |
 | 400 | `GAME_REQUIRED` | the file has several games; send `game` |
 | 400 | `NO_VALID_COUPONS` | no usable lines (file / date); `errors` may list rows |
@@ -484,11 +518,12 @@ digits any order · chance_m = the last m digits equal (only the longest counts)
 | 409 | `RESULTS_REPLACED` | the same user started a new analysis while this request was reading — reload |
 | 500 | `SERVER_ERROR` | unexpected; try again |
 | 503 | `DB_NOT_CONFIGURED` | database source not set up on the server |
-| 503 | `DB_UNAVAILABLE` | cannot connect to the lotto database |
+| 503 | `DB_UNAVAILABLE` | cannot connect to the lotto database (also on winners / downloads of a database analysis: ticket details are read from the database when a draw is opened) |
 | 503 | `UNHEALTHY` | health: storage not writable |
 
 **Behaviour notes**
 
-- Analyses run one at a time on the server; others wait (`status: "queued"` in progress) — the request stays open until done.
+- Analyses run one at a time on the server; others wait (`status: "queued"` in progress). A request waits at most
+  ~25 s (`ANALYZER_SYNC_WAIT_SECONDS`) and then answers `202 PROCESSING_STARTED`; the analysis goes on.
 - A failed new analysis keeps the user's previous one.
-- Power 7 with 1 lakh lines: ~40 s (CSV), ~50 s (xlsx) — keep the upload request timeout ≥ 2 minutes.
+- Power 7 with 1 lakh lines: ~40 s (CSV), ~50 s (xlsx): such uploads now answer 202 and finish in the background.

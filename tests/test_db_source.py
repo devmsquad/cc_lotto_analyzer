@@ -170,8 +170,9 @@ def check(name, res, lines, flags):
 
 
 @pytest.mark.parametrize("name", ["fun5", "lucky3", "xtreme6"])
-def test_by_draw_date(source, name):
+def test_by_draw_date(source, name, monkeypatch):
     factory, tables = source
+    monkeypatch.setattr(service, "_default_query", factory)      # winners read their details from the same DB
     res = service.analyze_db("u1", {"game": name, "draw_date": D.isoformat()}, page_size=400, query_factory=factory)
     lines, flags = expected(tables, name, lambda day, row: (row["draw_date"] or day) == D)
     assert res["metadata"]["tables_read"] == [db_source.table_for(D - timedelta(days=1)), db_source.table_for(D)]
@@ -181,6 +182,36 @@ def test_by_draw_date(source, name):
     draw = lines[0] if g.family == "digit" else sorted(lines[0])
     w = service.winners("u1", ",".join(map(str, draw)), g.tiers[-1] if g.family == "pool" else "chance")
     assert all(x["order_id"].startswith("T") for x in w["winners"])
+    assert w["winners"] and all(x["pos_no"] and x["numbers"] for x in w["winners"])
+
+
+@pytest.mark.parametrize("name", ["fun5", "lucky3", "xtreme6"])        # the seeded games
+def test_packed_read_equals_full_read(postgres, name, monkeypatch):
+    """1 Dec 2026: the small packed transfer gives exactly the lines / flags / invalid rows of the full read."""
+    if postgres is None:
+        pytest.skip("no test Postgres (ANALYZER_TEST_PG)")
+    factory, _ = postgres
+    g = get_game(name)
+    packed = db_source.load_lines(g, factory(), draw_date=D)
+    real_columns = db_source._columns
+    monkeypatch.setattr(db_source, "_columns", lambda q, t: {k: v for k, v in real_columns(q, t).items() if k != "id"})
+    full = db_source.load_lines(g, factory(), draw_date=D)
+    monkeypatch.setattr(db_source, "_columns", real_columns)
+    key = lambda L: sorted(zip(map(tuple, L.numbers0.tolist()), L.flags.tolist()))  # noqa: E731
+    assert len(packed.numbers0) == len(full.numbers0) > 0
+    assert key(packed) == key(full)
+    assert (packed.rows_read, packed.game_rows, packed.invalid_rows) == (full.rows_read, full.game_rows, full.invalid_rows)
+    # details filled later are the same as the full read's
+    q = factory()
+    by_table = {}
+    for d in packed.details:
+        by_table.setdefault(d["_table"], []).append(d["_id"])
+    got = {}
+    for t, ids in by_table.items():
+        for i, row in db_source.load_details(q, g, t, ids).items():
+            got[(t, i)] = row
+    filled = sorted((db_source.detail_of(g, got[(d["_table"], d["_id"])], d["numbers"])["order_id"], d["numbers"]) for d in packed.details)
+    assert filled == sorted((d["order_id"], d["numbers"]) for d in full.details)
 
 
 def test_by_time_window(source):

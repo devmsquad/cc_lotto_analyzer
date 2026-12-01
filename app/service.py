@@ -181,20 +181,20 @@ def read_progress(user: Optional[str]) -> Optional[Dict[str, Any]]:
 # --------------------------------------------------------------------------- payouts saved in cc_lotto
 # 1 Dec 2026: the payouts come from the cc_lotto database (what the admin saved in game_settings); a payout
 # the admin never saved, and every payout when the database is not set or cannot be read, is the code default.
+# Read fresh on every call (no cache), so a payout the admin saves is used at once; the last good read is kept
+# only as a fallback for the moment the database cannot be reached.
 
 _saved_lock = threading.Lock()
 _saved_cache: Dict[str, Any] = {"at": 0.0, "value": None}
 
 
-def saved_payouts(query_factory: Optional["QueryFactory"] = None, use_cache: bool = True) -> Dict[str, Any]:
+def saved_payouts(query_factory: Optional["QueryFactory"] = None) -> Dict[str, Any]:
     """{"loaded": bool, "payouts": {game: {cc_lotto field: value}}, "updated_at", "error"}"""
     if not settings.LOTTO_DATABASE_URL and query_factory is None:
         return {"loaded": False, "payouts": {}, "updated_at": None, "error": "LOTTO_DATABASE_URL is not set"}
     now = time.monotonic()
     with _saved_lock:
         cached = _saved_cache["value"]
-        if use_cache and cached is not None and now - _saved_cache["at"] < settings.SAVED_PAYOUTS_CACHE_SECONDS:
-            return cached
     try:
         q = (query_factory or _default_query)()
         try:
@@ -639,7 +639,35 @@ def _winning_lines(user: str, combo: str, tiers: Optional[List[str]]):
         for t in wanted:
             if res[i, game.tiers.index(t)]:
                 hits.append((int(i), t))
+    _fill_db_details(game, [details[i] for i in {i for i, _ in hits}])
     return meta, game, draw, details, hits
+
+
+def _fill_db_details(game: Game, rows: List[Dict[str, Any]]) -> None:
+    """Database runs keep only table + id per line; read ticket / POS / store of the winning lines now."""
+    need: Dict[str, List[Dict[str, Any]]] = {}
+    for d in rows:
+        if "_id" in d and "order_id" not in d:
+            need.setdefault(d["_table"], []).append(d)
+    if not need:
+        return
+    q = _default_query()
+    try:
+        for table, items in need.items():
+            found = db_source.load_details(q, game, table, [d["_id"] for d in items])
+            for d in items:
+                row = found.get(int(d["_id"]))
+                full = db_source.detail_of(game, row or {}, d.get("numbers", ""))
+                if row is None:
+                    full["order_id"] = f"(line {d['_id']} no longer in {table})"
+                d.update(full)
+    except ServiceError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        log.error("winner details not read from the lotto database: %s: %s", type(exc).__name__, _hide_password(str(exc)))
+        raise ServiceError(503, "DB_UNAVAILABLE", f"Cannot read ticket details from the lotto database: {type(exc).__name__}") from None
+    finally:
+        getattr(q, "close", lambda: None)()
 
 
 def _matching(game: Game, draw: List[int], line_numbers: str, tier: str) -> str:
