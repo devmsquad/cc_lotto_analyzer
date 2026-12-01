@@ -114,7 +114,7 @@ Response `200` (two of the five games shown):
 
 - **`default_payouts` = the payouts saved in cc_lotto** (admin payout settings, `game_settings`), per game.
   Show these in the payout fields. An analysis that does not send a payout uses this value; a payout the
-  form sends still wins. Re-read from cc_lotto at most every 60 s.
+  form sends still wins. Read from cc_lotto on every request, so a saved change shows at once.
 - `payout_source`: `database` (at least one payout from cc_lotto) or `default` (none saved, Power 7, or the
   database not set / not reachable). `payout_sources`: the same per tier. `code_default_payouts`: built-in values.
 - `saved_payouts.loaded: false` + `error`: cc_lotto could not be read; the built-in values are shown.

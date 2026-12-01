@@ -181,20 +181,20 @@ def read_progress(user: Optional[str]) -> Optional[Dict[str, Any]]:
 # --------------------------------------------------------------------------- payouts saved in cc_lotto
 # 1 Dec 2026: the payouts come from the cc_lotto database (what the admin saved in game_settings); a payout
 # the admin never saved, and every payout when the database is not set or cannot be read, is the code default.
+# Read fresh on every call (no cache), so a payout the admin saves is used at once; the last good read is kept
+# only as a fallback for the moment the database cannot be reached.
 
 _saved_lock = threading.Lock()
 _saved_cache: Dict[str, Any] = {"at": 0.0, "value": None}
 
 
-def saved_payouts(query_factory: Optional["QueryFactory"] = None, use_cache: bool = True) -> Dict[str, Any]:
+def saved_payouts(query_factory: Optional["QueryFactory"] = None) -> Dict[str, Any]:
     """{"loaded": bool, "payouts": {game: {cc_lotto field: value}}, "updated_at", "error"}"""
     if not settings.LOTTO_DATABASE_URL and query_factory is None:
         return {"loaded": False, "payouts": {}, "updated_at": None, "error": "LOTTO_DATABASE_URL is not set"}
     now = time.monotonic()
     with _saved_lock:
         cached = _saved_cache["value"]
-        if use_cache and cached is not None and now - _saved_cache["at"] < settings.SAVED_PAYOUTS_CACHE_SECONDS:
-            return cached
     try:
         q = (query_factory or _default_query)()
         try:

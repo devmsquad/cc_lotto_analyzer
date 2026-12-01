@@ -103,9 +103,9 @@ def test_database_down_uses_defaults_or_last_good(monkeypatch):
     saved = service.saved_payouts(broken)
     assert not saved["loaded"] and "SECRET" not in saved["error"]
     assert service.base_payouts(get_game("fun5"), saved)[0]["straight"] == 40000
-    good = service.saved_payouts(fake_db(), use_cache=False)
+    good = service.saved_payouts(fake_db())
     assert good["loaded"]
-    again = service.saved_payouts(broken, use_cache=False)
+    again = service.saved_payouts(broken)
     assert again["loaded"] and again["payouts"]["fun5"]["straight_5_payout"] == 45000 and "last read kept" in again["error"]
 
 
@@ -115,18 +115,19 @@ def test_not_configured(monkeypatch):
     assert not saved["loaded"] and saved["payouts"] == {}
 
 
-def test_cache(monkeypatch):
+def test_no_cache_a_saved_change_is_used_at_once():
     calls = []
-    service.saved_payouts(fake_db(calls=calls))
-    service.saved_payouts(fake_db(calls=calls))
-    assert len(calls) == 2                      # 1 read = 2 queries; the second call came from the cache
-    monkeypatch.setattr(settings, "SAVED_PAYOUTS_CACHE_SECONDS", 0)
-    service.saved_payouts(fake_db(calls=calls))
-    assert len(calls) == 4
+    first = service.saved_payouts(fake_db(calls=calls))
+    changed = dict(STORED, fun5=dict(STORED["fun5"], straight_5_payout=46000))
+    second = service.saved_payouts(fake_db(changed, calls=calls))
+    assert len(calls) == 4                       # every call reads the database (2 queries each)
+    assert first["payouts"]["fun5"]["straight_5_payout"] == 45000
+    assert second["payouts"]["fun5"]["straight_5_payout"] == 46000
+    assert service.base_payouts(get_game("fun5"), second)[0]["straight"] == 46000
 
 
 def test_analysis_uses_saved_payouts_and_form_still_wins(monkeypatch):
-    service.saved_payouts(fake_db())             # fills the cache that the analysis reads
+    monkeypatch.setattr(service, "_default_query", fake_db())     # the analysis reads cc_lotto itself
     lines = "\n".join(f'{i},P1,T{i},FUN 5,S,L,0,B,0,1,0,Success,2026-11-30 10:00,"1,2,3,4,{i % 10}"' for i in range(1, 30))
     data = ("Sl.No,POS No.,Order ID,Product Name,Store Name,Seller Name,Seller Mobile,Bind With,Straight Amount,"
             "Rumble Amount,Chance Amount,Payment Status,Purchase Date,Coupons\n" + lines).encode()
@@ -182,7 +183,7 @@ def test_real_postgres_game_settings():
             return [dict(zip(r._names, r)) for r in rows]
         run.close = conn.close
         return run
-    saved = service.saved_payouts(factory, use_cache=False)
+    saved = service.saved_payouts(factory)
     assert saved["loaded"] and saved["payouts"] == STORED            # the first row, as cc_lotto reads it
     for game in ("fun5", "lucky3", "4ball", "xtreme6"):
         payouts, _ = service.base_payouts(get_game(game), saved)

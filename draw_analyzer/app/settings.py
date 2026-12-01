@@ -38,8 +38,6 @@ DEFAULT_GAME = os.getenv("ANALYZER_DEFAULT_GAME", "").strip()
 
 # cc_lotto database (read only) for POST /api/analyze-db/
 LOTTO_DATABASE_URL = os.getenv("LOTTO_DATABASE_URL", "").strip()
-# /api/games/ and every analysis start from the payouts saved in cc_lotto (game_settings); re-read after this many seconds
-SAVED_PAYOUTS_CACHE_SECONDS = float(os.getenv("ANALYZER_SAVED_PAYOUTS_CACHE_SECONDS", "60"))
 DB_GAMES = [g.strip() for g in os.getenv("ANALYZER_DB_GAMES", "fun5,lucky3,4ball,xtreme6").split(",") if g.strip()]
 
 # JWT (RS256), same tokens as the old Django service: public key of the issuer
