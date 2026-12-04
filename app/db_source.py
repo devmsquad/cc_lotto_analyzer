@@ -28,6 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import numpy as np
 
+from app import settings
 from app.engine import CHANCE, RUMBLE, STRAIGHT
 from app.games import Game
 from app.parsing import Lines, parse_coupon, plain
@@ -104,7 +105,8 @@ def _select(cols: Dict[str, str], table: str, where: str) -> str:
     fields = [col("ticket_id", "NULL"), col("pos_id", "NULL"), col("number", "NULL"), col("entry_type", "NULL"),
               col("line_straight_amount", "0"), col("line_rumble_amount", "0"), col("line_chance_amount", "0"),
               col("merchant_name", "NULL"), col("supervisor", "NULL"), col("phone_number", "NULL"),
-              col("sold_at", "NULL"), col("draw_date", "NULL"), col("entry_index", "NULL")]
+              col("sold_at", "NULL"), col("draw_date", "NULL"), col("entry_index", "NULL"),
+              f'{_price_sql(cols)} AS "line_price"']
     active = []
     if "is_active" in cols:
         active.append('COALESCE("is_active", TRUE)')
@@ -134,13 +136,22 @@ def _flag_sql(cols: Dict[str, str], game: Game) -> str:
     return f"COALESCE(NULLIF({amounts}, 0), {by_type})"
 
 
+def _price_sql(cols: Dict[str, str]) -> str:
+    """Line price (AED) as cc_lotto counts sales: entry_price_aed, else the default entry price (4 Dec 2026)."""
+    default = f"{float(settings.DEFAULT_ENTRY_PRICE)}::double precision"
+    if "entry_price_aed" not in cols:
+        return default
+    return f'CASE WHEN COALESCE("entry_price_aed", 0) > 0 THEN "entry_price_aed"::double precision ELSE {default} END'
+
+
 def _packed_select(cols: Dict[str, str], table: str, where: str, game: Game) -> str:
     inner = _select(cols, table, where)
     cond = inner.split(" WHERE ", 1)[1].rsplit(" ORDER BY ", 1)[0]
     num = 'REPLACE(REPLACE(COALESCE("number"::text, \'\'), chr(30), \' \'), chr(31), \' \')'
-    return (f'SELECT count(*) AS n, string_agg(d::text || chr(31) || num || chr(31) || f::text, chr(30) ORDER BY id) AS packed '
+    return (f'SELECT count(*) AS n, COALESCE(SUM(p), 0) AS sales, '
+            f'string_agg(d::text || chr(31) || num || chr(31) || f::text, chr(30) ORDER BY id) AS packed '
             f'FROM (SELECT "id" AS id, "id" - LAG("id", 1, 0::bigint) OVER (ORDER BY "id") AS d, {num} AS num, '
-            f'{_flag_sql(cols, game)} AS f FROM "{table}" WHERE {cond}) s')
+            f'{_flag_sql(cols, game)} AS f, {_price_sql(cols)} AS p FROM "{table}" WHERE {cond}) s')
 
 
 def detail_of(game: Game, row: Dict[str, Any], numbers: str) -> Dict[str, Any]:
@@ -205,6 +216,7 @@ def load_lines(game: Game, q: Query, *, draw_date: Optional[date] = None,
         if "id" in cols:                       # small transfer; details later (load_details)
             got = q(_packed_select(cols, table, sql_where, game), {"game": game.name, "table_day": day, **params})
             packed = (got[0].get("packed") if got else None) or ""
+            lines.total_sales += float((got[0].get("sales") if got else 0) or 0)
             line_id = 0
             for item in packed.split(RS) if packed else []:
                 step_text, number, flag_text = item.split(US)
@@ -232,6 +244,7 @@ def load_lines(game: Game, q: Query, *, draw_date: Optional[date] = None,
         for row in q(_select(cols, table, sql_where), {"game": game.name, "table_day": day, **params}):
             lines.rows_read += 1
             lines.game_rows += 1
+            lines.total_sales += float(row.get("line_price") or 0)
             nums, reason = parse_coupon(game, row.get("number"))
             ref = f"{table}/{row.get('ticket_id')}#{row.get('entry_index') or ''}"
             if nums is None:

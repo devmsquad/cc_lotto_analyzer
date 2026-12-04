@@ -54,6 +54,9 @@ class Lines:
     other_products: Dict[str, int] = field(default_factory=dict)
     tables_read: List[str] = field(default_factory=list)
     source: str = "file"
+    # 4 Dec 2026: sales (AED) of the game's lines that were read: file = straight + rumble + chance amounts of
+    # the analysed rows; database = entry_price_aed of every not-cancelled line of the game (as cc_lotto)
+    total_sales: float = 0.0
 
     def invalid(self, row: Any, order_id: Any, coupons: Any, reason: str) -> None:
         self.invalid_rows += 1
@@ -263,6 +266,8 @@ def parse_file(game: Game, filename: str, data: Union[bytes, Table]) -> Lines:
             f = CHANCE
             numbers.append(sorted(n - 1 for n in nums))
         flags.append(f)
+        out.total_sales += (amount(cell(row, "straight_amount")) + amount(cell(row, "rumble_amount"))
+                            + amount(cell(row, "chance_amount")))
         d = {k: plain(cell(row, k)) for k in POSITIONS if k != "numbers"}
         d["numbers"] = ",".join(str(n) for n in nums)
         details.append(d)

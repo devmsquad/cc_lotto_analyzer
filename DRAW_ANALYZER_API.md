@@ -177,6 +177,7 @@ Response `200` (`results` cut to one row):
       "processing_time": 0.06,
       "total_combinations": 100000,
       "original_count": 100000,
+      "total_sales": 9990.0,
       "payouts": {"straight": 40000.0, "rumble": 1000.0, "chance_5": 8000.0, "chance_4": 5000.0,
                   "chance_3": 1250.0, "chance_2": 85.0, "chance_1": 10.0},
       "budget": 100000.0,
@@ -205,6 +206,9 @@ Response `200` (`results` cut to one row):
   }
 }
 ```
+
+`total_sales` (4 Dec 2026): sales in AED of the analysed game. File: sum of the Straight / Rumble / Chance amounts of the analysed rows. Database: `entry_price_aed` of every not-cancelled line of the game in the chosen draw date / time window (lines without a price count `ANALYZER_DEFAULT_ENTRY_PRICE`, default 5). It is also in the metadata of `GET /api/filter/` and `POST /api/filter/` (it does not change with a filter).
+
 
 Show to the user: `lines` analysed, `invalid_rows` + `invalid_samples` (row number + reason, max 50 listed),
 `other_products` (rows of other games that were skipped).

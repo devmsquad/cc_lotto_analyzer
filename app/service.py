@@ -341,6 +341,8 @@ def _metadata(meta: Dict[str, Any], total: int, extra: Optional[Dict[str, Any]] 
             "processing_time": meta.get("processing_time", 0), "processing_type": "CPU (counting)",
             "processing_method": "CPU", "cuda_accelerated": False, "filter_time": meta.get("filter_time", 0),
             "total_combinations": total, "original_count": meta.get("original_count"),
+            # 4 Dec 2026: sales (AED) of the analysed game: file = row amounts, database = entry_price_aed
+            "total_sales": meta.get("total_sales"),
             "payouts": meta.get("payouts", {}), "budget": meta.get("budget"),
             "sort_order": meta.get("sort_order", "asc"), "storage_type": "disk",
             "filtering_method": "vectorized (all draws)", **(extra or {})}
@@ -405,6 +407,7 @@ def _run(user, game, budget, payouts, page, page_size, load_lines, source) -> Di
             "rows_read": lines.rows_read, "game_rows": lines.game_rows, "lines": int(len(lines.numbers0)),
             "invalid_rows": lines.invalid_rows, "invalid_samples": lines.invalid_samples,
             "other_products": lines.other_products, "tables_read": lines.tables_read,
+            "total_sales": round(float(lines.total_sales), 2),
             "processing_time": processing_time, "filter_time": 0, "original_count": eng.total_draws,
             "sort_order": "asc", "filters": None, "processing_complete": True, "created_at": time.time(),
             "view": "view-0.npy", "_run": str(folder)}

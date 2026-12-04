@@ -35,6 +35,8 @@ MAX_PAGE_SIZE = 5000
 
 # defaults of the old upload form
 DEFAULT_BUDGET = 10_000_000.0
+# price of one line (AED) when the sale row has no entry_price_aed (cc_lotto default: AED 5 per entry)
+DEFAULT_ENTRY_PRICE = float(os.getenv("ANALYZER_DEFAULT_ENTRY_PRICE", "5") or 5)
 
 # game when an upload does not send `game` and the file has several games (empty = ask the client)
 DEFAULT_GAME = os.getenv("ANALYZER_DEFAULT_GAME", "").strip()
